@@ -1,0 +1,104 @@
+package findachangelog
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+
+	"golang.org/x/mod/semver"
+)
+
+func (r *Resolver) repoFromURL(remote string) *repo {
+	u, err := url.Parse(remote)
+	if err != nil || u.Host == "" || strings.Trim(u.Path, "/") == "" {
+		return nil
+	}
+	return r.classifyRepo(u.Host, strings.Trim(u.Path, "/"))
+}
+
+func normaliseRepoURL(raw string) string {
+	raw = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "git+"))
+	if !strings.Contains(raw, "://") {
+		if host, path, ok := strings.Cut(raw, ":"); ok && strings.Contains(path, "/") {
+			raw = "https://" + strings.TrimPrefix(host, "git@") + "/" + path
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	switch u.Scheme {
+	case "https", "http", "git", "ssh":
+		u.Scheme, u.User = "https", nil
+	default:
+		return ""
+	}
+	u.RawQuery, u.Fragment = "", ""
+	return strings.TrimSuffix(strings.TrimSuffix(u.String(), "/"), ".git")
+}
+
+func (rp *repo) tags(ver string) []string {
+	candidates := []string{"v" + ver, ver}
+	if rp.pkg != "" {
+		candidates = append(candidates, rp.pkg+"@"+ver)
+	}
+	return candidates
+}
+
+func (r *Resolver) pickTag(ctx context.Context, rp *repo, ver string) (string, error) {
+	if ver == "" {
+		return "", nil
+	}
+	candidates := rp.tags(ver)
+	key := "findachangelog:v2:tag:" + rp.git + "#" + rp.pkg + "@" + ver
+	var tag string
+	if r.cacheGet(ctx, key, &tag) && slices.Contains(candidates, tag) {
+		return tag, nil
+	}
+	ctx, cancel := r.withTimeout(ctx)
+	defer cancel()
+	patterns := make([]string, len(candidates))
+	for i, c := range candidates {
+		patterns[i] = "refs/tags/" + c
+	}
+	refs, err := r.lsRemote(ctx, rp.git, patterns...)
+	if err != nil {
+		return "", fmt.Errorf("probe tags for %s: %w", ver, err)
+	}
+	for _, c := range candidates {
+		if refs["refs/tags/"+c] {
+			r.cachePut(ctx, key, c)
+			return c, nil
+		}
+	}
+	return "", nil
+}
+
+func (rp *repo) releasePage(tag string) string {
+	if rp.web == "" || tag == "" {
+		return rp.web
+	}
+	if rp.forge == ForgeGitLab {
+		return rp.web + "/-/releases/" + url.PathEscape(tag)
+	}
+	return rp.web + "/releases/tag/" + url.PathEscape(tag)
+}
+
+func isVersionTag(tag string) bool {
+	return semver.IsValid("v" + strings.TrimPrefix(tag, "v"))
+}
+
+func compareLink(rp *repo, from, to string) string {
+	if rp.web == "" || rp.forge == "" || !isVersionTag(from) || !isVersionTag(to) || from == to {
+		return ""
+	}
+	switch rp.forge {
+	case ForgeGitHub, ForgeGitea:
+		return rp.web + "/compare/" + from + "..." + to
+	case ForgeGitLab:
+		return rp.web + "/-/compare/" + from + "..." + to
+	}
+	return ""
+}
