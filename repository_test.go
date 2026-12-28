@@ -128,7 +128,7 @@ func TestRepoFor(t *testing.T) {
 	for _, module := range []string{
 		"gopkg.in/yaml", "golang.org/foo", "modernc.org/sqlite",
 		"git.example.com/o", "git.example.com/o/r/x", "github.com/o",
-		"weird-no-slash",
+		"weird-no-slash", "example.com", "example.com/", "git.example.com",
 	} {
 		if got, err := r.repoFor(t.Context(), module); err != nil || got != nil {
 			t.Fatalf("%s: repo %+v; want nil", module, got)
@@ -262,6 +262,9 @@ func TestRepoForVanity(t *testing.T) {
 			return
 		}
 		host := req.Host
+		if req.URL.Path == "/" {
+			fmt.Fprintf(w, `<meta name="go-import" content="%s git https://github.com/tailscale/tailscale">`, host)
+		}
 		if req.URL.Path == "/sqlite" {
 			fmt.Fprintf(w, `<meta name="go-import" content="%s/sqlite git https://gitlab.com/cznic/sqlite">`, host)
 		}
@@ -278,6 +281,9 @@ func TestRepoForVanity(t *testing.T) {
 	if err != nil || got == nil || got.git != "https://gitlab.com/cznic/sqlite" || got.web != got.git || got.forge != "gitlab" {
 		t.Fatalf("repo = %+v", got)
 	}
+	if got, err := r.repoFor(t.Context(), host); err != nil || got == nil || got.git != "https://github.com/tailscale/tailscale" || got.forge != "github" {
+		t.Fatalf("bare domain: repo = %+v, %v", got, err)
+	}
 	if got, err := r.repoFor(t.Context(), host+"/missing"); err != nil || got != nil {
 		t.Fatalf("missing: repo = %+v, %v; want nil", got, err)
 	}
@@ -288,8 +294,8 @@ func TestRepoForVanity(t *testing.T) {
 	if got, err := r.repoFor(t.Context(), host+"/missing"); err != nil || got != nil {
 		t.Fatalf("cached miss: repo = %+v, %v", got, err)
 	}
-	if hits != 2 {
-		t.Fatalf("hits = %d; want 2", hits)
+	if hits != 3 {
+		t.Fatalf("hits = %d; want 3", hits)
 	}
 }
 

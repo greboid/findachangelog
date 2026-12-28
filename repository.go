@@ -27,8 +27,15 @@ func (r *Resolver) repoFor(ctx context.Context, module string) (*repo, error) {
 	if r.pinned != nil {
 		return r.pinned, nil
 	}
-	host, path, ok := strings.Cut(module, "/")
-	if !ok || path == "" || host == "" {
+	host, path, hasPath := strings.Cut(module, "/")
+	if !hasPath {
+		// A bare domain, such as tailscale.com, can be a module path.
+		if !strings.Contains(host, ".") || r.disableHTTP || host == r.ForgejoHost {
+			return nil, nil
+		}
+		return r.vanityRepo(ctx, module)
+	}
+	if path == "" || host == "" {
 		return nil, nil
 	}
 	if rp := r.classifyRepo(host, path); rp != nil || r.disableHTTP || host == r.ForgejoHost {
