@@ -15,6 +15,10 @@ type repo struct {
 	forge Forge
 	dir   string
 	pkg   string
+
+	// Set for images and tag rewrites, whose git tags need not be semantic versions.
+	candidates func(ver string) []string
+	version    string // as written in the changelog
 }
 
 // Major-version suffixes and subdirectory modules collapse to the repo root;
@@ -138,6 +142,10 @@ func (r *Resolver) classifyRepo(host, path string) *repo {
 		git := "https://" + host + "/" + path
 		return &repo{git: git, web: git, forge: ForgeGitea}
 	}
+	h, configured := r.host(host)
+	if configured && h.Forge != "" {
+		return hostRepo(h, path)
+	}
 	switch host {
 	case "gopkg.in":
 		// gopkg.in/user/pkg.vN mirrors github.com/user/pkg; the userless
@@ -185,6 +193,9 @@ func (r *Resolver) classifyRepo(host, path string) *repo {
 		}
 		gh := "github.com/golang/" + elems[1]
 		return &repo{git: "https://" + gh, web: "https://" + gh, forge: ForgeGitHub}
+	}
+	if configured {
+		return hostRepo(h, path)
 	}
 	return nil
 }

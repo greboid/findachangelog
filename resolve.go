@@ -13,10 +13,10 @@ import (
 )
 
 var changelogFiles = []string{
-	"CHANGELOG.md", "CHANGELOG", "Changelog.md",
-	"CHANGES.md", "CHANGES",
-	"HISTORY.md", "History.md",
-	"NEWS.md", "NEWS",
+	"CHANGELOG.md", "CHANGELOG.rst", "CHANGELOG", "Changelog.md", "Changelog.rst",
+	"CHANGES.md", "CHANGES.rst", "CHANGES",
+	"HISTORY.md", "HISTORY.rst", "History.md", "History.rst",
+	"NEWS.md", "NEWS.rst", "NEWS",
 }
 
 func (r *Resolver) resolve(ctx context.Context, rp *repo, name, from, to, fallback string) (Result, error) {
@@ -30,6 +30,24 @@ func (r *Resolver) resolve(ctx context.Context, rp *repo, name, from, to, fallba
 	if err := ctx.Err(); err != nil {
 		return link, err
 	}
+	result, err := r.content(ctx, rp, name, to)
+	if result.Content == "" {
+		result = link
+	} else if result.Source == SourceRelease {
+		result.URL = rp.releasePage(to)
+	} else {
+		result.URL = link.URL
+	}
+	if r.MaxReleases > 1 && from != "" && ctx.Err() == nil {
+		var rangeErr error
+		result, rangeErr = r.withEarlier(ctx, rp, name, from, to, result, link)
+		err = errors.Join(err, rangeErr)
+	}
+	return result, err
+}
+
+// content returns the cached or fetched changelog for one tag, without a URL.
+func (r *Resolver) content(ctx context.Context, rp *repo, name, tag string) (Result, error) {
 	// Cache only content and source. The comparison and fallback depend on
 	// the caller and can change between requests for the same tag.
 	// A Git-only file result must not mask a higher-priority HTTP release.
@@ -37,22 +55,14 @@ func (r *Resolver) resolve(ctx context.Context, rp *repo, name, from, to, fallba
 	if r.disableHTTP {
 		prefix = "findachangelog:v2:git:"
 	}
-	key := prefix + name + "@" + to
+	key := prefix + name + "@" + tag
 	var result Result
-	var err error
-	if !r.cacheGet(ctx, key, &result) || result.Content == "" {
-		result, err = r.fetchContent(ctx, rp, to)
-		if result.Content != "" && err == nil {
-			r.cachePut(ctx, key, result)
-		}
+	if r.cacheGet(ctx, key, &result) && result.Content != "" {
+		return result, nil
 	}
-	if result.Content == "" {
-		return link, err
-	}
-	if result.Source == SourceRelease {
-		result.URL = rp.releasePage(to)
-	} else {
-		result.URL = link.URL
+	result, err := r.fetchContent(ctx, rp, tag)
+	if result.Content != "" && err == nil {
+		r.cachePut(ctx, key, result)
 	}
 	return result, err
 }
@@ -93,38 +103,83 @@ func (r *Resolver) fetchContent(ctx context.Context, rp *repo, tag string) (Resu
 	}
 	gitCtx, cancel := r.withTimeout(ctx)
 	defer cancel()
-	content, fileErr := co.changelog(gitCtx, tag, rp.dir)
+	content, fileErr := co.changelog(gitCtx, tag, rp)
 	return Result{Content: content, Source: SourceFile}, errors.Join(gitErr, notesErr, fileErr)
 }
 
-func (co checkout) changelog(ctx context.Context, tag, dir string) (string, error) {
+func (co checkout) changelog(ctx context.Context, tag string, rp *repo) (string, error) {
 	var paths []string
-	if dir = strings.Trim(dir, "/"); dir != "" {
+	if dir := strings.Trim(rp.dir, "/"); dir != "" {
 		for _, name := range changelogFiles {
 			paths = append(paths, dir+"/"+name)
 		}
 	}
 	paths = append(paths, changelogFiles...)
-	// Distinguish an absent changelog (normal) from a failed git command.
-	files, err := co.git(ctx, append([]string{"ls-tree", "-z", "--name-only", tag, "--"}, paths...)...)
+	paths, err := co.existing(ctx, tag, paths)
 	if err != nil {
-		return "", fmt.Errorf("list changelogs: %w", err)
+		return "", err
 	}
-	available := strings.Split(files, "\x00")
-	version := tag[strings.LastIndex(tag, "@")+1:]
+	version := rp.version
+	if version == "" {
+		version = tag[strings.LastIndex(tag, "@")+1:]
+	}
 	for _, path := range paths {
-		if !slices.Contains(available, path) {
-			continue
-		}
-		file, err := co.showFile(ctx, tag, path)
+		file, err := co.changelogFile(ctx, tag, path)
 		if err != nil {
-			return "", fmt.Errorf("read %s: %w", path, err)
+			return "", err
 		}
-		if text := sectionFor(file, version); text != "" {
+		// A file that names no versions may only point to the real changelog.
+		// Pointers are followed once, so they cannot loop.
+		if !versionNumber.MatchString(file.text) {
+			targets, err := co.existing(ctx, tag, changelogPointers(rp.web, path, file.raw))
+			if err != nil {
+				return "", err
+			}
+			for _, target := range targets {
+				pointed, err := co.changelogFile(ctx, tag, target)
+				if err != nil {
+					return "", err
+				}
+				if !versionNumber.MatchString(pointed.text) {
+					continue
+				}
+				if text := sectionFor(pointed.text, version); text != "" {
+					return text, nil
+				}
+			}
+		}
+		if text := sectionFor(file.text, version); text != "" {
 			return text, nil
 		}
 	}
 	return "", nil
+}
+
+// existing returns the paths present at tag, in the order given. It
+// distinguishes an absent changelog (normal) from a failed git command.
+func (co checkout) existing(ctx context.Context, tag string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	files, err := co.git(ctx, append([]string{"ls-tree", "-z", "--name-only", tag, "--"}, paths...)...)
+	if err != nil {
+		return nil, fmt.Errorf("list changelogs: %w", err)
+	}
+	available := strings.Split(files, "\x00")
+	return slices.DeleteFunc(paths, func(path string) bool { return !slices.Contains(available, path) }), nil
+}
+
+type changelogFile struct {
+	raw  string
+	text string // Markdown
+}
+
+func (co checkout) changelogFile(ctx context.Context, tag, path string) (changelogFile, error) {
+	raw, err := co.showFile(ctx, tag, path)
+	if err != nil {
+		return changelogFile{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	return changelogFile{raw: raw, text: changelogText(path, raw)}, nil
 }
 
 const cacheTTL = 30 * 24 * time.Hour

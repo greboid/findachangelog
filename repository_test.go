@@ -201,13 +201,13 @@ func TestMonorepoPackage(t *testing.T) {
 		}
 		return defaultGitCommand(ctx, args...)
 	}}
-	ref := RepoRef{URL: "git+" + remote + ".git", Name: "@scope/pkg", Dir: "packages/pkg"}
-	got, err := r.Package(t.Context(), ref, "2.0.0", "2.1.0")
+	opts := []LookupOption{WithRepo("git+" + remote + ".git"), WithDir("packages/pkg")}
+	got, err := r.Package(t.Context(), "", "@scope/pkg", "2.0.0", "2.1.0", opts...)
 	if err != nil || got.Source != SourceFile || got.URL != remote || got.Content != "## 2.1.0\n\n- new thing" {
 		t.Fatalf("package = %+v, %v", got, err)
 	}
 	r.GitCommand = missingGit
-	cached, err := r.Package(t.Context(), ref, "2.0.0", "2.1.0")
+	cached, err := r.Package(t.Context(), "", "@scope/pkg", "2.0.0", "2.1.0", opts...)
 	if err != nil || cached != got {
 		t.Fatalf("cached package = %+v, %v; want %+v", cached, err, got)
 	}

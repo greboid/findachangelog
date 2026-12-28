@@ -13,7 +13,7 @@ const (
 	SourceRelease  Source = "release"  // Supplied or fetched release notes.
 	SourceFile     Source = "file"     // Changelog at the requested tag.
 	SourceCompare  Source = "compare"  // Comparison between the two tags.
-	SourceFallback Source = "fallback" // Module, repository, release or caller-provided URL.
+	SourceFallback Source = "fallback" // Any other link.
 )
 
 // Result is the best available changelog, even when a lookup reports an error.
@@ -22,7 +22,8 @@ type Result struct {
 	// It is empty for link-only results.
 	Content string
 	// URL is the release page, comparison or fallback link for this lookup.
-	URL    string
+	URL string
+	// Source describes the newest release with content if there are several.
 	Source Source
 }
 

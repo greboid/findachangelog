@@ -26,7 +26,6 @@ type options struct {
 
 // New builds a resolver. With no options it is equivalent to &Resolver{}.
 // HTTP settings apply to the selected client regardless of option order.
-// New returns an error for invalid settings or incompatible transports.
 func New(opts ...Option) (*Resolver, error) {
 	o := options{Resolver: &Resolver{}}
 	for _, opt := range opts {
@@ -38,11 +37,24 @@ func New(opts ...Option) (*Resolver, error) {
 	if o.Timeout < 0 || (o.httpTimeout != nil && *o.httpTimeout < 0) {
 		return nil, errors.New("findachangelog: timeout must not be negative")
 	}
+	if o.MaxReleases < 0 {
+		return nil, errors.New("findachangelog: maximum releases must not be negative")
+	}
 	if o.ForgejoHost != "" || o.forgejoToken != "" {
 		u, err := url.Parse("https://" + o.ForgejoHost)
 		if err != nil || u.Hostname() == "" || u.Host != o.ForgejoHost {
 			return nil, errors.New("findachangelog: expected a Forgejo host without scheme or path")
 		}
+	}
+	seen := map[string]bool{}
+	for _, h := range o.Hosts {
+		if err := h.validate(); err != nil {
+			return nil, fmt.Errorf("findachangelog: %w", err)
+		}
+		if seen[h.Name] {
+			return nil, fmt.Errorf("findachangelog: host %s is configured twice", h.Name)
+		}
+		seen[h.Name] = true
 	}
 	if strings.ContainsAny(o.userAgent, "\r\n") {
 		return nil, errors.New("findachangelog: invalid user agent")
@@ -58,8 +70,13 @@ func WithGitHubToken(token string) Option {
 	return func(o *options) { o.GitHubToken = token }
 }
 
+// WithHost adds a trusted server. This option can be repeated.
+func WithHost(host Host) Option {
+	return func(o *options) { o.Hosts = append(o.Hosts, host) }
+}
+
 // WithForgejo recognises a Forgejo or Gitea host, optionally including a port.
-// A non-empty access token is sent only to that exact host over HTTPS.
+// The optional token is only used for release notes; WithHost covers the rest.
 func WithForgejo(host, token string) Option {
 	return func(o *options) { o.ForgejoHost, o.forgejoToken = host, token }
 }
@@ -70,7 +87,7 @@ func WithAuthRequest(auth func(*http.Request)) Option {
 	return func(o *options) { o.AuthRequest = auth }
 }
 
-// WithUserAgent sets the User-Agent for release and go-import requests.
+// WithUserAgent sets the User-Agent for release, registry and go-import requests.
 func WithUserAgent(agent string) Option {
 	return func(o *options) { o.userAgent = agent }
 }
@@ -81,14 +98,13 @@ func WithHTTPTimeout(timeout time.Duration) Option {
 	return func(o *options) { o.httpTimeout = &timeout }
 }
 
-// WithoutHTTP skips release APIs and go-import discovery. Git may still
-// access the network, including over HTTPS.
+// WithoutHTTP skips release APIs, registries and go-import discovery. Git may
+// still use the network. Lookups that rely on a registry then need WithRepo.
 func WithoutHTTP() Option {
 	return func(o *options) { o.disableHTTP = true }
 }
 
-// WithHTTPClient supplies a client instead of http.DefaultClient. New does not
-// modify the client or its transport.
+// WithHTTPClient replaces http.DefaultClient. New does not modify the client.
 func WithHTTPClient(client *http.Client) Option {
 	return func(o *options) { o.HTTPClient = client }
 }
@@ -110,12 +126,17 @@ func WithTimeout(timeout time.Duration) Option {
 	return func(o *options) { o.Timeout = timeout }
 }
 
+// WithMaxReleases sets Resolver.MaxReleases.
+func WithMaxReleases(n int) Option {
+	return func(o *options) { o.MaxReleases = n }
+}
+
 // WithCache stores successful lookups in cache.
 func WithCache(cache Cache) Option {
 	return func(o *options) { o.Cache = cache }
 }
 
-// WithLogger sets the logger for cache diagnostics.
+// WithLogger replaces slog.Default.
 func WithLogger(log *slog.Logger) Option {
 	return func(o *options) { o.Log = log }
 }

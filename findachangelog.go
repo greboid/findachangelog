@@ -1,6 +1,9 @@
 // Package findachangelog finds the changelog for a release of a Go module,
-// package or git repository. It tries the annotated tag, forge release notes,
-// a changelog file at the tag, then a comparison or fallback link.
+// package, container image or git repository. It tries the annotated tag, forge
+// release notes, a changelog file at the tag, then a comparison or fallback link.
+//
+// Lookups take the version being updated from, which can be empty, and the version
+// to look up. The former is used for comparison links and Resolver.MaxReleases.
 //
 // Lookups return the best available Result even if an operation fails. A missing
 // changelog is not an error. The git executable is needed for tags and files;
@@ -17,7 +20,7 @@ import (
 	"time"
 )
 
-// Cache stores opaque changelog and go-import data between calls.
+// Cache stores opaque data between calls.
 type Cache interface {
 	// Get reports false when key is absent or older than ttl.
 	Get(ctx context.Context, key string, ttl time.Duration) ([]byte, bool, error)
@@ -28,25 +31,31 @@ type Cache interface {
 // without caching. A Resolver can be shared by goroutines if its fields are
 // not changed during use and its cache and callbacks are safe for concurrent use.
 type Resolver struct {
-	// Log defaults to slog.Default(). Cache failures are logged at debug level.
+	// Log defaults to slog.Default().
 	Log *slog.Logger
-	// Cache is optional. Cache failures do not prevent a lookup.
+	// Cache is optional. Its failures are only logged, at debug level.
 	Cache Cache
 	// Timeout limits each network or git lookup stage. Zero defaults to 30s.
 	// Use a context deadline to limit the entire lookup.
 	Timeout time.Duration
+	// MaxReleases above 1 adds the releases between the two versions, newest
+	// first, up to this many in total. They are fetched in parallel, so Cache
+	// and callbacks must allow concurrent use.
+	MaxReleases int
+	// Hosts are trusted servers. Only New validates them.
+	Hosts []Host
 	// ForgejoHost is an additional Forgejo or Gitea host, without a scheme.
 	ForgejoHost string
-	// HTTPClient makes go-import and release-notes requests. Nil uses http.DefaultClient.
-	// Its CheckRedirect is replaced for release notes to protect credentials.
+	// HTTPClient defaults to http.DefaultClient. Its CheckRedirect is replaced
+	// for requests that can carry credentials.
 	HTTPClient *http.Client
 	// AuthRequest runs for each release-notes request, including redirects.
 	// It must only add credentials for trusted origins.
 	AuthRequest func(*http.Request)
-	// GitHubToken is only sent to the GitHub API host.
+	// GitHubToken is only sent to the GitHub API.
 	GitHubToken string
-	// GitCommand builds git invocations, for example to supply credentials.
-	// The default runs git from PATH with terminal prompts disabled.
+	// GitCommand builds every git invocation. The default runs git from PATH
+	// without prompting and authenticates to Hosts.
 	GitCommand func(ctx context.Context, args ...string) *exec.Cmd
 
 	disableHTTP  bool
@@ -77,21 +86,25 @@ func (r *Resolver) withTimeout(ctx context.Context) (context.Context, context.Ca
 	return context.WithTimeout(ctx, timeout)
 }
 
-// GoModule looks up the release at the raw git tag to (such as "v1.2.3").
-// The optional from tag is used only for comparison links, not a release range.
-// The fallback is the module version's pkg.go.dev page.
-func (r *Resolver) GoModule(ctx context.Context, module, from, to string) (Result, error) {
-	return r.byName(ctx, module, from, to, "https://pkg.go.dev/"+module+"@"+to)
+// GoModule is Package for the Go ecosystem.
+func (r *Resolver) GoModule(ctx context.Context, module, from, to string, opts ...LookupOption) (Result, error) {
+	return r.Package(ctx, Go, module, from, to, opts...)
 }
 
-// Repository looks up the tag to in a repository named by host and path
-// ("codeberg.org/forgejo/forgejo"). The optional from tag is for comparison
-// links only. The repository URL is the fallback.
+// NPMPackage is Package for the NPM ecosystem.
+func (r *Resolver) NPMPackage(ctx context.Context, name, from, to string, opts ...LookupOption) (Result, error) {
+	return r.Package(ctx, NPM, name, from, to, opts...)
+}
+
+// PyPIPackage is Package for the PyPI ecosystem.
+func (r *Resolver) PyPIPackage(ctx context.Context, name, from, to string, opts ...LookupOption) (Result, error) {
+	return r.Package(ctx, PyPI, name, from, to, opts...)
+}
+
+// Repository looks up a git tag in a repository named by host and path, such as
+// "codeberg.org/forgejo/forgejo".
 func (r *Resolver) Repository(ctx context.Context, name, from, to string) (Result, error) {
-	return r.byName(ctx, name, from, to, "https://"+name)
-}
-
-func (r *Resolver) byName(ctx context.Context, name, from, to, fallback string) (Result, error) {
+	fallback := "https://" + name
 	rp, err := r.repoFor(ctx, name)
 	if err != nil {
 		return Result{Source: SourceFallback, URL: fallback}, err
@@ -113,15 +126,15 @@ type Upstream struct {
 	// Web is the repository's HTTPS URL, used for both git and links.
 	Web   string
 	Forge Forge
-	// FromTag is optional and used only for comparison links.
+	// FromTag is optional.
 	FromTag string
 	ToTag   string
 	// Notes, when non-blank, bypasses all lookups.
 	Notes string
 }
 
-// Release uses supplied notes or looks up the upstream tag. It falls back to
-// a comparison link or, if unavailable, the release page.
+// Release looks up a tag in a known repository, or uses the supplied notes. The
+// fallback is the release page.
 func (r *Resolver) Release(ctx context.Context, up Upstream) (Result, error) {
 	rp := &repo{git: up.Web, web: strings.TrimRight(up.Web, "/"), forge: up.Forge}
 	if notes := strings.TrimSpace(up.Notes); notes != "" {
@@ -133,33 +146,12 @@ func (r *Resolver) Release(ctx context.Context, up Upstream) (Result, error) {
 	return r.resolve(ctx, rp, strings.TrimPrefix(rp.web, "https://"), up.FromTag, up.ToTag, rp.releasePage(up.ToTag))
 }
 
-// RepoRef locates a package's source repository.
-type RepoRef struct {
-	// URL is the git remote, for example "git+https://github.com/facebook/react.git".
-	URL string
-	// Dir is the optional package subdirectory, searched before the root.
-	Dir string
-	// Name enables probing for monorepo tags such as "@scope/pkg@1.2.3".
-	Name string
-	// FallbackURL defaults to the normalized repository URL.
-	FallbackURL string
-}
-
-// Package looks up a bare version ("1.2.3"), as used by npm. It probes for
-// v-prefixed, bare and package-specific tags, in that order. The optional
-// from version is used only to construct a comparison link.
-func (r *Resolver) Package(ctx context.Context, ref RepoRef, from, to string) (Result, error) {
-	remote := normaliseRepoURL(ref.URL)
-	fallback := ref.FallbackURL
-	if fallback == "" {
-		fallback = remote
-	}
+// lookup finds the git tags for two versions, then resolves the changelog.
+func (r *Resolver) lookup(ctx context.Context, rp *repo, name, from, to, fallback string) (Result, error) {
 	link := Result{Source: SourceFallback, URL: fallback}
-	rp := r.repoFromURL(remote)
 	if rp == nil || ctx.Err() != nil {
 		return link, ctx.Err()
 	}
-	rp.dir, rp.pkg = ref.Dir, ref.Name
 	toTag, err := r.pickTag(ctx, rp, to)
 	if err != nil {
 		// Without a successful probe, only use tags confirmed by the forge.
@@ -182,9 +174,9 @@ func (r *Resolver) Package(ctx context.Context, ref RepoRef, from, to string) (R
 	}
 	var fromTag string
 	var probeErr error
-	if rp.web != "" && isVersionTag(toTag) {
+	if rp.web != "" && rp.comparable(toTag) || r.MaxReleases > 1 {
 		fromTag, probeErr = r.pickTag(ctx, rp, from)
 	}
-	result, err := r.resolve(ctx, rp, remote+"#"+ref.Dir, fromTag, toTag, fallback)
+	result, err := r.resolve(ctx, rp, name, fromTag, toTag, fallback)
 	return result, errors.Join(probeErr, err)
 }

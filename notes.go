@@ -3,7 +3,6 @@ package findachangelog
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -69,6 +68,9 @@ func (r *Resolver) releaseNotes(ctx context.Context, rp *repo, tag string) (stri
 	switch rp.forge {
 	case ForgeGitHub:
 		api = r.githubBase() + path
+		if u.Host != "github.com" {
+			api = u.Scheme + "://" + u.Host + "/api/v3" + path // GitHub Enterprise
+		}
 	case ForgeGitea:
 		api = u.Scheme + "://" + u.Host + "/api/v1" + path
 	default:
@@ -78,18 +80,7 @@ func (r *Resolver) releaseNotes(ctx context.Context, rp *repo, tag string) (stri
 	if err != nil {
 		return "", err
 	}
-	r.authorise(req)
-	client := *r.httpClient()
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return errors.New("too many redirects")
-		}
-		// net/http forwards credentials to subdomains and across schemes.
-		req.Header = make(http.Header)
-		r.authorise(req)
-		return nil
-	}
-	resp, err := client.Do(req)
+	resp, err := r.send(req, r.authorise)
 	if err != nil {
 		return "", err
 	}
@@ -123,6 +114,9 @@ func (r *Resolver) authorise(req *http.Request) {
 	}
 	if r.forgejoToken != "" && req.URL.Scheme == "https" && req.URL.Host == r.ForgejoHost {
 		req.Header.Set("Authorization", "token "+r.forgejoToken)
+	}
+	if h, ok := r.credentials(req); ok {
+		req.Header.Set("Authorization", "Bearer "+h.Token)
 	}
 	if r.GitHubToken == "" {
 		return

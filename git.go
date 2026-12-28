@@ -28,11 +28,14 @@ func (r *Resolver) git(ctx context.Context, args ...string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	command := r.GitCommand
-	if command == nil {
-		command = defaultGitCommand
+	var cmd *exec.Cmd
+	if r.GitCommand != nil {
+		cmd = r.GitCommand(ctx, args...)
+	} else {
+		cmd = defaultGitCommand(ctx, args...)
+		r.authenticateGit(cmd)
 	}
-	out, err := command(ctx, args...).CombinedOutput()
+	out, err := cmd.CombinedOutput()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -86,7 +89,6 @@ func (c checkout) showFile(ctx context.Context, ref, path string) (string, error
 	return c.git(ctx, "show", ref+":"+path)
 }
 
-// lsRemote returns the names of the matching remote refs.
 func (r *Resolver) lsRemote(ctx context.Context, url string, patterns ...string) (map[string]bool, error) {
 	out, err := r.git(ctx, append([]string{"ls-remote", url}, patterns...)...)
 	if err != nil {

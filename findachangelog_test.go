@@ -69,13 +69,12 @@ func TestFallbacks(t *testing.T) {
 	if err != nil || got.Source != SourceFallback || got.URL != "https://git.example.net/o/r" {
 		t.Fatalf("repository fallback = %+v, %v", got, err)
 	}
-	ref := RepoRef{URL: "git+https://source.example.net/o/r.git", Name: "pkg", FallbackURL: "https://fallback.example"}
-	want := Result{Source: SourceFallback, URL: ref.FallbackURL}
-	if got, err := r.Package(ctx, ref, "1.0.0", "1.1.0"); err != nil || got != want {
+	fallback := WithFallbackURL("https://fallback.example")
+	want := Result{Source: SourceFallback, URL: "https://fallback.example"}
+	if got, err := r.Package(ctx, "", "pkg", "1.0.0", "1.1.0", WithRepo("git+https://source.example.net/o/r.git"), fallback); err != nil || got != want {
 		t.Fatalf("unmapped = %+v, %v", got, err)
 	}
-	ref.URL = "git+https://git.example.com/o/r.git"
-	if got, err := r.Package(ctx, ref, "1.0.0", "1.1.0"); !errors.Is(err, os.ErrNotExist) || got != want {
+	if got, err := r.Package(ctx, "", "pkg", "1.0.0", "1.1.0", WithRepo("git+https://git.example.com/o/r.git"), fallback); !errors.Is(err, os.ErrNotExist) || got != want {
 		t.Fatalf("unreachable = %+v, %v", got, err)
 	}
 }
@@ -117,7 +116,7 @@ func TestHTTPAfterGitFailure(t *testing.T) {
 	if !errors.Is(err, os.ErrNotExist) || got != want {
 		t.Fatalf("failed fetch = %+v, %v", got, err)
 	}
-	got, err = r.Package(t.Context(), RepoRef{URL: "https://github.com/o/r"}, "1.0.0", "1.1.0")
+	got, err = r.Package(t.Context(), "", "", "1.0.0", "1.1.0", WithRepo("https://github.com/o/r"))
 	if !errors.Is(err, os.ErrNotExist) || got != want {
 		t.Fatalf("failed probe = %+v, %v", got, err)
 	}

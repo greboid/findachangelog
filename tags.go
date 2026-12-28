@@ -40,6 +40,9 @@ func normaliseRepoURL(raw string) string {
 }
 
 func (rp *repo) tags(ver string) []string {
+	if rp.candidates != nil {
+		return rp.candidates(ver)
+	}
 	candidates := []string{"v" + ver, ver}
 	if rp.pkg != "" {
 		candidates = append(candidates, rp.pkg+"@"+ver)
@@ -52,6 +55,9 @@ func (r *Resolver) pickTag(ctx context.Context, rp *repo, ver string) (string, e
 		return "", nil
 	}
 	candidates := rp.tags(ver)
+	if len(candidates) == 0 {
+		return "", nil
+	}
 	key := "findachangelog:v2:tag:" + rp.git + "#" + rp.pkg + "@" + ver
 	var tag string
 	if r.cacheGet(ctx, key, &tag) && slices.Contains(candidates, tag) {
@@ -90,8 +96,14 @@ func isVersionTag(tag string) bool {
 	return semver.IsValid("v" + strings.TrimPrefix(tag, "v"))
 }
 
+// comparable reports whether tag may appear in a comparison link. Tags from
+// candidates were found in the repository, so need not look like versions.
+func (rp *repo) comparable(tag string) bool {
+	return tag != "" && (rp.candidates != nil || isVersionTag(tag))
+}
+
 func compareLink(rp *repo, from, to string) string {
-	if rp.web == "" || rp.forge == "" || !isVersionTag(from) || !isVersionTag(to) || from == to {
+	if rp.web == "" || rp.forge == "" || !rp.comparable(from) || !rp.comparable(to) || from == to {
 		return ""
 	}
 	switch rp.forge {
