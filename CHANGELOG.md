@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `Crate` looks up Rust crates on crates.io. `Package` accepts the new `Cargo`
+  ecosystem.
+
+### Fixed
+
+- The default tag message from `cargo-release` is no longer used as a changelog.
+
 ## v0.0.4 - 2026-12-29
 
 ### Fixed

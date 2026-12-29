@@ -20,10 +20,12 @@ var (
 	htmlCommentRE = regexp.MustCompile(`(?s)<!--.*?-->`)
 	linkRE        = regexp.MustCompile(`\[[^\]]*\]\([^)]*\)|https?://\S+`)
 	fullDiffRE    = regexp.MustCompile(`(?im)^\W*full changelog\W*https?://\S+\s*$`)
+	// cargo-release's default message can name another crate in the repository.
+	cargoReleaseRE = regexp.MustCompile(`(?im)^\s*chore: release \S+ version \S+\s*$`)
 )
 
 var fillerWords = []string{
-	"a", "bump", "changelog", "new", "of", "release", "released", "releases",
+	"a", "bump", "changelog", "chore", "new", "of", "release", "released", "releases",
 	"releasing", "tag", "tagged", "tagging", "the", "to", "v", "version",
 }
 
@@ -45,11 +47,12 @@ func words(s string) []string {
 }
 
 // informative reports whether text says more than which release it belongs to:
-// anything beyond the package, repository and version names, filler words and
-// GitHub's generated diff link.
+// anything beyond the package, repository and version names, filler words,
+// GitHub's generated diff link and cargo-release's default message.
 func informative(text string, rp *repo, tag string) bool {
 	text = htmlCommentRE.ReplaceAllString(text, "")
 	text = fullDiffRE.ReplaceAllString(text, "")
+	text = cargoReleaseRE.ReplaceAllString(text, "")
 	known := slices.Concat(fillerWords, words(tag), words(rp.pkg), words(rp.dir))
 	if u, err := url.Parse(rp.git); err == nil {
 		known = append(known, words(u.Path)...)

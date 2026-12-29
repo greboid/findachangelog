@@ -4,7 +4,7 @@
 > An LLM wrote this code. I use this myself, but I can't guarantee how it will behave on your setup.
 
 A Go library that finds the changelog for a new version of a Go module, npm or
-Python package, container image or Git repository.
+Python package, Rust crate, container image or Git repository.
 
 ## Getting started
 
@@ -35,13 +35,14 @@ be `""`.
 | `GoModule` | `golang.org/x/mod` | `v0.44.0` |
 | `NPMPackage` | `react` | `18.3.1` |
 | `PyPIPackage` | `flask` | `3.0.3` |
+| `Crate` | `serde` | `1.0.200` |
 | `Image` | `ghcr.io/immich-app/immich-server` | `v1.120.0` |
 | `Repository` | `codeberg.org/forgejo/forgejo` | `v16.0.4` (the Git tag) |
 
 They all take the same arguments as the example above. There are two more:
 
-- `Package` takes the ecosystem as an argument: `findachangelog.Go`, `NPM` or
-  `PyPI`.
+- `Package` takes the ecosystem as an argument: `findachangelog.Go`, `NPM`,
+  `PyPI` or `Cargo`.
 - `Release` takes a repository URL and tags, or release notes you already have.
 
 ## What you get back
@@ -127,6 +128,8 @@ r, err := findachangelog.New(
   servers.
 - `Registries` is only needed for private npm and Python packages. Names that
   start with `Prefix` are never looked up on the public registry.
+- Private Rust registries are not supported, and crates are always looked up on
+  crates.io. Use `WithRepo` for private crates.
 - Forgejo and GitLab don't provide what is needed to look up Python packages. Use
   `WithRepo` for those.
 - The token is sent only to that server, over HTTPS, and to the login service its

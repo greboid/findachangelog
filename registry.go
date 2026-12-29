@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -18,24 +19,26 @@ import (
 type Ecosystem string
 
 const (
-	Go   Ecosystem = "go"
-	NPM  Ecosystem = "npm"
-	PyPI Ecosystem = "pypi"
+	Go    Ecosystem = "go"
+	NPM   Ecosystem = "npm"
+	PyPI  Ecosystem = "pypi"
+	Cargo Ecosystem = "cargo"
 )
 
 // Package looks up a package by its registry name, such as "react". Versions are
-// bare for NPM and PyPI ("1.2.3") and raw git tags for Go ("v1.2.3").
+// bare for NPM, PyPI and Cargo ("1.2.3") and raw git tags for Go ("v1.2.3").
 //
 // For NPM and PyPI without WithTagRewrite, it probes for v-prefixed, bare and
-// package-specific tags such as "@scope/pkg@1.2.3", in that order. The ecosystem
-// and name can be empty if WithRepo is given.
+// package-specific tags such as "@scope/pkg@1.2.3", in that order. For Cargo, tags
+// naming the crate, such as "pkg-v1.2.3", come first because crates often share a
+// repository. The ecosystem and name can be empty if WithRepo is given.
 func (r *Resolver) Package(ctx context.Context, eco Ecosystem, name, from, to string, opts ...LookupOption) (Result, error) {
 	o, err := newLookupOptions(opts)
 	if err != nil {
 		return Result{}, err
 	}
 	switch eco {
-	case Go, NPM, PyPI:
+	case Go, NPM, PyPI, Cargo:
 	case "":
 		if o.repo == "" {
 			return Result{}, errors.New("findachangelog: package needs an ecosystem or a repository")
@@ -82,15 +85,42 @@ func (r *Resolver) Package(ctx context.Context, eco Ecosystem, name, from, to st
 			return r.resolve(ctx, rp, name+"#"+remote+"#"+dir, from, to, fallback)
 		}
 	}
+	key := remote + "#" + dir
 	if rp != nil {
 		at := *rp
 		rp = &at
 		rp.dir, rp.pkg = dir, name
+		if eco == Cargo {
+			rp.version = to
+			if name != "" {
+				rp.candidates = func(ver string) []string { return crateTags(name, ver) }
+				if dir == "" {
+					rp.likelyDirs = []string{name, "crates/" + name}
+					// Crates in one repository can share a tag.
+					key += "#crate:" + name
+				}
+			}
+		}
 		if o.tags != nil {
 			rp.candidates, rp.version = o.tags, to
 		}
 	}
-	return r.lookup(ctx, rp, remote+"#"+dir, from, to, fallback)
+	return r.lookup(ctx, rp, key, from, to, fallback)
+}
+
+func crateTags(name, ver string) []string {
+	vers := []string{ver}
+	// Tags often omit the build metadata.
+	if bare, _, ok := strings.Cut(ver, "+"); ok {
+		vers = append(vers, bare)
+	}
+	var tags []string
+	for _, prefix := range []string{name + "-v", name + "-", name + "@", name + "/v", name + "/", "v", ""} {
+		for _, v := range vers {
+			tags = append(tags, prefix+v)
+		}
+	}
+	return tags
 }
 
 // packagePage returns the public registry page, or "" if there is none.
@@ -108,6 +138,8 @@ func (r *Resolver) packagePage(eco Ecosystem, name, version string) string {
 		return "https://www.npmjs.com/package/" + name + "/v/" + url.PathEscape(version)
 	case PyPI:
 		return "https://pypi.org/project/" + url.PathEscape(name) + "/" + url.PathEscape(version) + "/"
+	case Cargo:
+		return "https://crates.io/crates/" + url.PathEscape(name) + "/" + url.PathEscape(version)
 	}
 	return ""
 }
@@ -132,6 +164,9 @@ func (r *Resolver) registrySource(ctx context.Context, eco Ecosystem, name, vers
 	case eco == PyPI:
 		api = cmp.Or(base, "https://pypi.org/pypi") + "/" + url.PathEscape(name) + "/" + url.PathEscape(version) + "/json"
 		parse = parsePyPI
+	case eco == Cargo:
+		api = "https://crates.io/api/v1/crates/" + url.PathEscape(name) + "/" + url.PathEscape(version)
+		parse = parseCrate
 	case private:
 		// Not every npm server can return a single version.
 		api = base + "/" + url.PathEscape(name)
@@ -160,6 +195,10 @@ func (r *Resolver) fetchRegistry(ctx context.Context, eco Ecosystem, api string)
 		return nil, err
 	}
 	resp, err := r.send(req, func(req *http.Request) {
+		if eco == Cargo {
+			// crates.io rejects Go's default user agent.
+			req.Header.Set("User-Agent", "findachangelog")
+		}
 		r.setUserAgent(req)
 		h, ok := r.credentials(req)
 		if ok && eco == NPM {
@@ -214,6 +253,28 @@ func parseNPM(body []byte) (registrySource, error) {
 		_ = json.Unmarshal(doc.Repository, &obj.URL)
 	}
 	return registrySource{URLs: []string{obj.URL}, Dir: obj.Directory}, nil
+}
+
+// treeDir matches the directory in a link to part of a repository.
+var treeDir = regexp.MustCompile(`^/[^/]+/.+?/(?:tree|src/branch)/[^/]+/(.+?)/?$`)
+
+func parseCrate(body []byte) (registrySource, error) {
+	var doc struct {
+		Version struct {
+			Repository string `json:"repository"`
+			Homepage   string `json:"homepage"`
+		} `json:"version"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return registrySource{}, err
+	}
+	src := registrySource{URLs: []string{doc.Version.Repository, doc.Version.Homepage}}
+	if u, err := url.Parse(doc.Version.Repository); err == nil {
+		if m := treeDir.FindStringSubmatch(u.Path); m != nil {
+			src.Dir = m[1]
+		}
+	}
+	return src, nil
 }
 
 // Labels are free text. These normally refer to the project's own repository;

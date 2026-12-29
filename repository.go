@@ -16,7 +16,10 @@ type repo struct {
 	dir   string
 	pkg   string
 
-	// Set for images and tag rewrites, whose git tags need not be semantic versions.
+	// likelyDirs are guesses to check for a changelog after dir.
+	likelyDirs []string
+
+	// Set for images, crates and tag rewrites, whose git tags need not be semantic versions.
 	candidates func(ver string) []string
 	version    string // as written in the changelog
 }

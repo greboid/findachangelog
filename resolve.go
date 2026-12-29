@@ -121,7 +121,10 @@ func (r *Resolver) fetchContent(ctx context.Context, rp *repo, tag string) (Resu
 // preferred paths before the usual ones.
 func (co checkout) changelog(ctx context.Context, tag string, rp *repo, preferred []string) (text, file string, err error) {
 	paths := slices.Clone(preferred)
-	if dir := strings.Trim(rp.dir, "/"); dir != "" {
+	for _, dir := range append([]string{rp.dir}, rp.likelyDirs...) {
+		if dir = strings.Trim(dir, "/"); dir == "" {
+			continue
+		}
 		for _, name := range changelogFiles {
 			paths = append(paths, dir+"/"+name)
 		}
@@ -155,16 +158,25 @@ func (co checkout) changelog(ctx context.Context, tag string, rp *repo, preferre
 				if !versionNumber.MatchString(pointed.text) {
 					continue
 				}
-				if text := sectionFor(pointed.text, version); text != "" {
+				if text := entryFor(pointed.text, version); text != "" {
 					return text, target, nil
 				}
 			}
 		}
-		if text := sectionFor(file.text, version); text != "" {
+		if text := entryFor(file.text, version); text != "" {
 			return text, path, nil
 		}
 	}
 	return "", "", nil
+}
+
+// entryFor also accepts entries that omit the version's build metadata.
+func entryFor(text, version string) string {
+	entry := sectionFor(text, version)
+	if bare, _, ok := strings.Cut(version, "+"); ok && entry == "" {
+		entry = sectionFor(text, bare)
+	}
+	return entry
 }
 
 // existing returns the paths present at tag, in the order given. It

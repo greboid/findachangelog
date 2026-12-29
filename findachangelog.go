@@ -101,6 +101,11 @@ func (r *Resolver) PyPIPackage(ctx context.Context, name, from, to string, opts 
 	return r.Package(ctx, PyPI, name, from, to, opts...)
 }
 
+// Crate is Package for the Cargo ecosystem, using crates.io.
+func (r *Resolver) Crate(ctx context.Context, name, from, to string, opts ...LookupOption) (Result, error) {
+	return r.Package(ctx, Cargo, name, from, to, opts...)
+}
+
 // Repository looks up a git tag in a repository named by host and path, such as
 // "codeberg.org/forgejo/forgejo".
 func (r *Resolver) Repository(ctx context.Context, name, from, to string) (Result, error) {
