@@ -21,7 +21,7 @@ var (
 	linkRE        = regexp.MustCompile(`\[[^\]]*\]\([^)]*\)|https?://\S+`)
 	fullDiffRE    = regexp.MustCompile(`(?im)^\W*full changelog\W*https?://\S+\s*$`)
 	// cargo-release's default message can name another crate in the repository.
-	cargoReleaseRE = regexp.MustCompile(`(?im)^\s*chore: release \S+ version \S+\s*$`)
+	cargoReleaseRE = regexp.MustCompile(`(?im)^\s*chore: release (?:package )?\S+ version \S+\s*$`)
 )
 
 var fillerWords = []string{
