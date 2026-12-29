@@ -131,13 +131,13 @@ func TestImage(t *testing.T) {
 		wantErr  bool
 	}{
 		{"label source", "ghcr.io/o/app", nil, "1.1.0-alpine", "1.2.0-alpine",
-			Result{entry, web + "/compare/v1.1.0...v1.2.0", SourceFile}, true, false},
+			Result{entry, web + "/blob/v1.2.0/CHANGELOG.md", SourceFile}, true, false},
 		{"repo and full version", "o/app", []LookupOption{WithRepo(web)}, "1.1.0", "1.2.0",
-			Result{entry, web + "/compare/v1.1.0...v1.2.0", SourceFile}, false, false},
+			Result{entry, web + "/blob/v1.2.0/CHANGELOG.md", SourceFile}, false, false},
 		{"rewrite", "db", []LookupOption{WithRepo(web), rewrite}, "1.1.0-alpine", "1.2.0-alpine",
-			Result{entry, web + "/compare/REL_1_1...REL_1_2", SourceFile}, false, false},
+			Result{entry, web + "/blob/REL_1_2/CHANGELOG.md", SourceFile}, false, false},
 		{"floating rewrite", "db", []LookupOption{WithRepo(web), rewrite}, "", "1-alpine",
-			Result{entry, web, SourceFile}, true, false},
+			Result{entry, web + "/blob/REL_1_2/CHANGELOG.md", SourceFile}, true, false},
 		{"fallback URL", "db", []LookupOption{WithRepo(web), WithFallbackURL("https://db.example/news")}, "9.0.0", "9.1.0",
 			Result{"", "https://db.example/news", SourceFallback}, false, false},
 		{"unknown source", "db", nil, "", "3.0.0",

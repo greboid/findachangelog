@@ -21,7 +21,7 @@ type Result struct {
 	// Content is the selected text without a generated heading or rendering limit.
 	// It is empty for link-only results.
 	Content string
-	// URL is the release page, comparison or fallback link for this lookup.
+	// URL is the release page, changelog file, comparison or fallback link.
 	URL string
 	// Source describes the newest release with content if there are several.
 	Source Source

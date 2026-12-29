@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Release notes that only link to a changelog file in the repository, such as
+  Trivy's, now give that file's entry for the version.
+- Results from a changelog file now link to that file instead of a comparison.
+
 ## v0.0.3 - 2026-12-28
 
 ### Fixed

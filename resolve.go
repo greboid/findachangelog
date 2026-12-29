@@ -35,7 +35,7 @@ func (r *Resolver) resolve(ctx context.Context, rp *repo, name, from, to, fallba
 		result = link
 	} else if result.Source == SourceRelease {
 		result.URL = rp.releasePage(to)
-	} else {
+	} else if result.URL == "" {
 		result.URL = link.URL
 	}
 	if r.MaxReleases > 1 && from != "" && ctx.Err() == nil {
@@ -46,14 +46,15 @@ func (r *Resolver) resolve(ctx context.Context, rp *repo, name, from, to, fallba
 	return result, err
 }
 
-// content returns the cached or fetched changelog for one tag, without a URL.
+// content returns the cached or fetched changelog for one tag. Only
+// changelog files have a URL.
 func (r *Resolver) content(ctx context.Context, rp *repo, name, tag string) (Result, error) {
-	// Cache only content and source. The comparison and fallback depend on
+	// Do not cache the comparison and fallback links. They depend on
 	// the caller and can change between requests for the same tag.
 	// A Git-only file result must not mask a higher-priority HTTP release.
-	prefix := "findachangelog:v2:content:"
+	prefix := "findachangelog:v3:content:"
 	if r.disableHTTP {
-		prefix = "findachangelog:v2:git:"
+		prefix = "findachangelog:v3:git:"
 	}
 	key := prefix + name + "@" + tag
 	var result Result
@@ -95,29 +96,40 @@ func (r *Resolver) fetchContent(ctx context.Context, rp *repo, tag string) (Resu
 	// Release notes do not require a checkout. Give HTTP its own timeout
 	// even when the git fetch used its entire allowance.
 	notes, notesErr := r.releaseNotes(ctx, rp, tag)
+	pointers := notesPointers(notes, rp, tag)
+	var release Result
 	if notesErr == nil && informative(notes, rp, tag) {
-		return Result{Content: notes, Source: SourceRelease}, gitErr
+		release = Result{Content: notes, Source: SourceRelease}
+		if !fetched || len(pointers) == 0 {
+			return release, gitErr
+		}
 	}
 	if !fetched {
 		return Result{}, errors.Join(gitErr, notesErr)
 	}
 	gitCtx, cancel := r.withTimeout(ctx)
 	defer cancel()
-	content, fileErr := co.changelog(gitCtx, tag, rp)
-	return Result{Content: content, Source: SourceFile}, errors.Join(gitErr, notesErr, fileErr)
+	content, file, fileErr := co.changelog(gitCtx, tag, rp, pointers)
+	err := errors.Join(gitErr, notesErr, fileErr)
+	if content == "" && release.Content != "" {
+		return release, err
+	}
+	return Result{Content: content, Source: SourceFile, URL: rp.filePage(tag, file)}, err
 }
 
-func (co checkout) changelog(ctx context.Context, tag string, rp *repo) (string, error) {
-	var paths []string
+// changelog returns the entry for tag and the file it is in. It searches the
+// preferred paths before the usual ones.
+func (co checkout) changelog(ctx context.Context, tag string, rp *repo, preferred []string) (text, file string, err error) {
+	paths := slices.Clone(preferred)
 	if dir := strings.Trim(rp.dir, "/"); dir != "" {
 		for _, name := range changelogFiles {
 			paths = append(paths, dir+"/"+name)
 		}
 	}
 	paths = append(paths, changelogFiles...)
-	paths, err := co.existing(ctx, tag, paths)
+	paths, err = co.existing(ctx, tag, paths)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	version := rp.version
 	if version == "" {
@@ -126,33 +138,33 @@ func (co checkout) changelog(ctx context.Context, tag string, rp *repo) (string,
 	for _, path := range paths {
 		file, err := co.changelogFile(ctx, tag, path)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		// A file that names no versions may only point to the real changelog.
 		// Pointers are followed once, so they cannot loop.
 		if !versionNumber.MatchString(file.text) {
 			targets, err := co.existing(ctx, tag, changelogPointers(rp.web, path, file.raw))
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			for _, target := range targets {
 				pointed, err := co.changelogFile(ctx, tag, target)
 				if err != nil {
-					return "", err
+					return "", "", err
 				}
 				if !versionNumber.MatchString(pointed.text) {
 					continue
 				}
 				if text := sectionFor(pointed.text, version); text != "" {
-					return text, nil
+					return text, target, nil
 				}
 			}
 		}
 		if text := sectionFor(file.text, version); text != "" {
-			return text, nil
+			return text, path, nil
 		}
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // existing returns the paths present at tag, in the order given. It

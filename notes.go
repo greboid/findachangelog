@@ -18,12 +18,20 @@ var (
 	wordRE        = regexp.MustCompile(`[\pL\pN]+`)
 	vNumberRE     = regexp.MustCompile(`^v\d`)
 	htmlCommentRE = regexp.MustCompile(`(?s)<!--.*?-->`)
+	linkRE        = regexp.MustCompile(`\[[^\]]*\]\([^)]*\)|https?://\S+`)
 	fullDiffRE    = regexp.MustCompile(`(?im)^\W*full changelog\W*https?://\S+\s*$`)
 )
 
 var fillerWords = []string{
 	"a", "bump", "changelog", "new", "of", "release", "released", "releases",
 	"releasing", "tag", "tagged", "tagging", "the", "to", "v", "version",
+}
+
+// pointerWords are used in sentences such as "See the changelog for details".
+var pointerWords = []string{
+	"all", "and", "are", "at", "available", "be", "can", "changes", "check", "complete",
+	"detailed", "details", "for", "found", "full", "here", "in", "is", "list", "md",
+	"more", "notes", "our", "please", "read", "refer", "rst", "see", "this", "view",
 }
 
 func words(s string) []string {
@@ -49,6 +57,24 @@ func informative(text string, rp *repo, tag string) bool {
 	return slices.ContainsFunc(words(text), func(w string) bool {
 		return !slices.Contains(known, w)
 	})
+}
+
+// notesPointers returns the changelogs in the repository that notes link to, if
+// notes contain nothing besides headings and links.
+func notesPointers(notes string, rp *repo, tag string) []string {
+	var rest []string
+	for line := range strings.Lines(htmlCommentRE.ReplaceAllString(notes, "")) {
+		if _, ok := headingLevel(line); !ok {
+			rest = append(rest, linkRE.ReplaceAllString(line, ""))
+		}
+	}
+	text := strings.Join(slices.DeleteFunc(words(strings.Join(rest, "")), func(w string) bool {
+		return slices.Contains(pointerWords, w)
+	}), " ")
+	if informative(text, rp, tag) {
+		return nil
+	}
+	return changelogPointers(rp.web, "", notes)
 }
 
 // releaseNotes returns "" without an error when the forge has no release for

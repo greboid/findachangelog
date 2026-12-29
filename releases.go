@@ -157,7 +157,8 @@ func (r *Resolver) withEarlier(ctx context.Context, rp *repo, name, from, to str
 
 	var parts []string
 	combined := Result{Source: latest.Source, URL: link.URL}
-	if link.Source != SourceCompare {
+	// A changelog file normally includes the earlier releases too.
+	if link.Source != SourceCompare || latest.Content != "" && latest.Source == SourceFile {
 		combined.URL = latest.URL
 	}
 	if latest.Content != "" {
@@ -169,6 +170,9 @@ func (r *Resolver) withEarlier(ctx context.Context, rp *repo, name, from, to str
 		}
 		if len(parts) == 0 {
 			combined.Source = res.Source
+			if res.Source == SourceFile && res.URL != "" {
+				combined.URL = res.URL
+			}
 		}
 		parts = append(parts, titled(res.Content, earlier[i].tag))
 	}

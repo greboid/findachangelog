@@ -138,9 +138,9 @@ func TestTruncatedSectionsLink(t *testing.T) {
 	r := pinnedResolver(dir, "https://github.com/o/r", "github")
 	r.Cache = cache
 	got, err := r.GoModule(ctx, "github.com/o/r", "v1.0.0", "v1.1.0")
-	check("changelog file", got, err, "https://github.com/o/r/compare/v1.0.0...v1.1.0")
+	check("changelog file", got, err, "https://github.com/o/r/blob/v1.1.0/CHANGELOG.md")
 	got, err = r.GoModule(ctx, "github.com/o/r", "v0.9.0", "v1.1.0")
-	check("cached", got, err, "https://github.com/o/r/compare/v0.9.0...v1.1.0")
+	check("cached", got, err, "https://github.com/o/r/blob/v1.1.0/CHANGELOG.md")
 
 	const page = "https://github.com/o/r/releases/tag/v1.1.0"
 	got, err = r.Release(ctx, Upstream{Web: "https://github.com/o/r", ToTag: "v1.1.0", Notes: long})
@@ -160,5 +160,51 @@ func TestMarkdownClosesCodeFence(t *testing.T) {
 	got := Result{Content: "```go\n" + strings.Repeat("x := 1\n", 400)}.Markdown()
 	if !strings.HasSuffix(got, "x := 1\n```\n\n*…truncated.*") {
 		t.Fatalf("clamp ends %q", got[len(got)-60:])
+	}
+}
+
+func TestNotesPointers(t *testing.T) {
+	rp := &repo{git: "https://github.com/o/r", web: "https://github.com/o/r"}
+	const link = "[Full changelog for v1.2.0](https://github.com/o/r/blob/v1.2.0/CHANGELOG.md#120)"
+	for _, tc := range []struct {
+		notes string
+		want  bool
+	}{
+		{"## ⚡ Highlights ⚡\n\n[Release highlights and summary](https://github.com/o/r/discussions/1)\n\n## Changelog\n\n" + link, true},
+		{"Please see https://github.com/o/r/blob/main/CHANGELOG.md for details.", true},
+		{"- fixed a bypass\n\n" + link, false},
+		{"[Highlights](https://github.com/o/r/discussions/1)", false},
+		{"[Changelog](https://github.com/o/other/blob/main/CHANGELOG.md)", false},
+	} {
+		if got := notesPointers(tc.notes, rp, "v1.2.0"); (len(got) == 1 && got[0] == "CHANGELOG.md") != tc.want {
+			t.Errorf("notesPointers(%q) = %q; want a pointer: %v", tc.notes, got, tc.want)
+		}
+	}
+}
+
+func TestReleaseNotesFollowPointer(t *testing.T) {
+	dir := newUpstream(t)
+	writeFile(t, dir, "releases.md", "# Releases\n\n## v2.0.0\n\n- linked entry\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c5")
+	git(t, dir, "tag", "v2.0.0")
+	git(t, dir, "tag", "v2.1.0")
+	notes := "## Changelog\n\n[Full changelog](https://github.com/o/r/blob/main/releases.md)"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]string{"body": notes})
+	}))
+	defer srv.Close()
+	r := pinnedResolver(dir, "https://github.com/o/r", ForgeGitHub)
+	r.HTTPClient, r.githubAPI = srv.Client(), srv.URL
+
+	got, err := r.GoModule(t.Context(), "github.com/o/r", "v1.4.0", "v2.0.0")
+	if err != nil || got.Source != SourceFile || got.Content != "## v2.0.0\n\n- linked entry" {
+		t.Fatalf("pointer = %+v, %v", got, err)
+	}
+	// The changelog has no entry for v2.1.0, so the notes are kept.
+	notes = "[Highlights](https://github.com/o/r/discussions/1)\n\n" + notes
+	got, err = r.GoModule(t.Context(), "github.com/o/r", "v2.0.0", "v2.1.0")
+	if err != nil || got.Source != SourceRelease || got.Content != notes {
+		t.Fatalf("missing entry = %+v, %v", got, err)
 	}
 }

@@ -33,6 +33,9 @@ func TestGoModule(t *testing.T) {
 	} {
 		got, err := r.GoModule(t.Context(), name, "v1.0.0", tc.tag)
 		want := Result{Source: tc.source, Content: tc.content, URL: "https://" + name + "/compare/v1.0.0..." + tc.tag}
+		if tc.source == SourceFile {
+			want.URL = "https://" + name + "/blob/" + tc.tag + "/CHANGELOG.md"
+		}
 		if err != nil || got != want {
 			t.Errorf("%s: got %+v, %v; want %+v", tc.tag, got, err, want)
 		}

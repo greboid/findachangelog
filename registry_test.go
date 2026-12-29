@@ -41,7 +41,7 @@ func registryResolver(dir string, pages map[string]string, requests *int) *Resol
 }
 
 func TestPackage(t *testing.T) {
-	const compare = "https://github.com/o/r/compare/v1.1.0...v1.2.0"
+	const file = "https://github.com/o/r/blob/v1.2.0/CHANGELOG.md"
 	requests := 0
 	r := registryResolver(newUpstream(t), map[string]string{
 		"https://registry.npmjs.org/@scope%2Fpkg/1.2.0": `{"repository":{"url":"git+https://github.com/o/r.git","directory":"packages/pkg"}}`,
@@ -62,13 +62,13 @@ func TestPackage(t *testing.T) {
 		url     string
 		wantErr bool
 	}{
-		{NPM, "@scope/pkg", SourceFile, compare, false},
-		{NPM, "plain", SourceFile, compare, false},
+		{NPM, "@scope/pkg", SourceFile, file, false},
+		{NPM, "plain", SourceFile, file, false},
 		{NPM, "norepo", SourceFallback, "https://www.npmjs.com/package/norepo/v/1.2.0", false},
 		{NPM, "missing", SourceFallback, "https://www.npmjs.com/package/missing/v/1.2.0", false},
 		{NPM, "down", SourceFallback, "https://www.npmjs.com/package/down/v/1.2.0", true},
-		{PyPI, "py", SourceFile, compare, false},
-		{PyPI, "tracked", SourceFile, compare, false},
+		{PyPI, "py", SourceFile, file, false},
+		{PyPI, "tracked", SourceFile, file, false},
 		{PyPI, "funded", SourceFallback, "https://pypi.org/project/funded/1.2.0/", false},
 		{"cargo", "x", "", "", true},
 		{NPM, "", "", "", true},
@@ -84,18 +84,18 @@ func TestPackage(t *testing.T) {
 		t.Fatalf("cached = %+v, %v after %d extra requests", got, err, requests-before)
 	}
 	got, err := r.Package(t.Context(), Go, "github.com/o/r", "v1.1.0", "v1.2.0")
-	if err != nil || got.Source != SourceFile || got.URL != compare {
+	if err != nil || got.Source != SourceFile || got.URL != file {
 		t.Fatalf("go = %+v, %v", got, err)
 	}
 	for name, lookup := range map[string]func(context.Context, string, string, string, ...LookupOption) (Result, error){
 		"plain": r.NPMPackage, "py": r.PyPIPackage,
 	} {
-		if got, err := lookup(t.Context(), name, "1.1.0", "1.2.0"); err != nil || got.Source != SourceFile || got.URL != compare {
+		if got, err := lookup(t.Context(), name, "1.1.0", "1.2.0"); err != nil || got.Source != SourceFile || got.URL != file {
 			t.Fatalf("%s shorthand = %+v, %v", name, got, err)
 		}
 	}
 	got, err = r.GoModule(t.Context(), "x.example/y", "v1.1.0", "v1.2.0", WithRepo("https://github.com/o/r"))
-	if err != nil || got.URL != compare {
+	if err != nil || got.URL != file {
 		t.Fatalf("module with repo = %+v, %v", got, err)
 	}
 	r.disableHTTP = true

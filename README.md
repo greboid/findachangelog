@@ -52,7 +52,8 @@ there is no text. It is cut to about 2,000 bytes, with a link to the rest. Use
 
 To format it yourself, use `result.Content` for the text, `result.URL` for the
 link and `result.Source` for where it came from. The first of these that exists
-is used:
+is used, except that release notes which only link to a changelog file in the
+repository are replaced by that file's entry:
 
 | `Source` | Found in |
 |---|---|

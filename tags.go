@@ -92,6 +92,23 @@ func (rp *repo) releasePage(tag string) string {
 	return rp.web + "/releases/tag/" + url.PathEscape(tag)
 }
 
+// filePage returns "" if the forge's URL scheme is unknown.
+func (rp *repo) filePage(tag, file string) string {
+	if rp.web == "" || file == "" {
+		return ""
+	}
+	path := (&url.URL{Path: tag + "/" + file}).EscapedPath()
+	switch rp.forge {
+	case ForgeGitHub:
+		return rp.web + "/blob/" + path
+	case ForgeGitLab:
+		return rp.web + "/-/blob/" + path
+	case ForgeGitea:
+		return rp.web + "/src/tag/" + path
+	}
+	return ""
+}
+
 func isVersionTag(tag string) bool {
 	return semver.IsValid("v" + strings.TrimPrefix(tag, "v"))
 }

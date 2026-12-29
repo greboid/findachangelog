@@ -160,6 +160,23 @@ func TestCompareLink(t *testing.T) {
 	}
 }
 
+func TestFilePage(t *testing.T) {
+	for _, c := range []struct {
+		rp   repo
+		want string
+	}{
+		{repo{web: "https://github.com/o/r", forge: ForgeGitHub}, "https://github.com/o/r/blob/v1.0.0/docs/a%20b.md"},
+		{repo{web: "https://gitlab.com/o/r", forge: ForgeGitLab}, "https://gitlab.com/o/r/-/blob/v1.0.0/docs/a%20b.md"},
+		{repo{web: "https://codeberg.org/o/r", forge: ForgeGitea}, "https://codeberg.org/o/r/src/tag/v1.0.0/docs/a%20b.md"},
+		{repo{web: "https://git.example.com/o/r"}, ""},
+		{repo{forge: ForgeGitHub}, ""},
+	} {
+		if got := c.rp.filePage("v1.0.0", "docs/a b.md"); got != c.want {
+			t.Errorf("filePage(%+v) = %q; want %q", c.rp, got, c.want)
+		}
+	}
+}
+
 func TestNormaliseRepoURL(t *testing.T) {
 	cases := map[string]string{
 		"git+https://github.com/o/r.git": "https://github.com/o/r",
@@ -203,7 +220,7 @@ func TestMonorepoPackage(t *testing.T) {
 	}}
 	opts := []LookupOption{WithRepo("git+" + remote + ".git"), WithDir("packages/pkg")}
 	got, err := r.Package(t.Context(), "", "@scope/pkg", "2.0.0", "2.1.0", opts...)
-	if err != nil || got.Source != SourceFile || got.URL != remote || got.Content != "## 2.1.0\n\n- new thing" {
+	if err != nil || got.Source != SourceFile || got.URL != remote+"/src/tag/@scope/pkg@2.1.0/packages/pkg/CHANGELOG.md" || got.Content != "## 2.1.0\n\n- new thing" {
 		t.Fatalf("package = %+v, %v", got, err)
 	}
 	r.GitCommand = missingGit

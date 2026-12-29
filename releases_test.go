@@ -38,16 +38,17 @@ func TestMaxReleases(t *testing.T) {
 		file = "## v1.2.0\n\n- added feature A\n- fixed bug B"
 	)
 	compare := web + "/compare/v1.0.0...v1.3.0"
+	page := web + "/blob/v1.2.0/CHANGELOG.md"
 	for _, tc := range []struct {
 		limit    int
 		from, to string
 		want     Result
 	}{
 		{0, "v1.0.0", "v1.3.0", Result{"", compare, SourceCompare}},
-		{10, "v1.0.0", "v1.3.0", Result{file + "\n\n" + tag, compare, SourceFile}},
-		{2, "v1.0.0", "v1.3.0", Result{file + "\n\n*Earlier releases not shown: 1.*", compare, SourceFile}},
-		{10, "v1.1.0", "v1.2.0", Result{file, web + "/compare/v1.1.0...v1.2.0", SourceFile}},
-		{10, "", "v1.2.0", Result{file, "https://pkg.go.dev/github.com/o/r@v1.2.0", SourceFile}},
+		{10, "v1.0.0", "v1.3.0", Result{file + "\n\n" + tag, page, SourceFile}},
+		{2, "v1.0.0", "v1.3.0", Result{file + "\n\n*Earlier releases not shown: 1.*", page, SourceFile}},
+		{10, "v1.1.0", "v1.2.0", Result{file, page, SourceFile}},
+		{10, "", "v1.2.0", Result{file, page, SourceFile}},
 	} {
 		r.MaxReleases = tc.limit
 		if got, err := r.GoModule(t.Context(), "github.com/o/r", tc.from, tc.to); err != nil || got != tc.want {
@@ -72,7 +73,7 @@ func TestPackageOverrides(t *testing.T) {
 	rewrite := WithTagRewrite(`^(\d+)\.(\d+)\.(\d+)$`, "rel_${1}_${2}_${3}")
 	const entry = "## v1.2.0\n\n- added feature A\n- fixed bug B"
 
-	want := Result{entry, web + "/compare/rel_1_1_0...rel_1_2_0", SourceFile}
+	want := Result{entry, web + "/blob/rel_1_2_0/CHANGELOG.md", SourceFile}
 	for _, eco := range []Ecosystem{"", PyPI, Go} {
 		got, err := r.Package(t.Context(), eco, "x", "1.1.0", "1.2.0", WithRepo(web), rewrite)
 		if err != nil || got != want || requests != 0 {
@@ -86,7 +87,7 @@ func TestPackageOverrides(t *testing.T) {
 	// Each release in a range is looked up by its own version.
 	r.MaxReleases = 5
 	got, err = r.Package(t.Context(), "", "", "1.1.0", "1.3.0", WithRepo(web), rewrite)
-	if err != nil || got != (Result{entry, web + "/compare/rel_1_1_0...rel_1_3_0", SourceFile}) {
+	if err != nil || got != (want) {
 		t.Errorf("range = %+v, %v", got, err)
 	}
 	got, err = r.Package(t.Context(), PyPI, "linked", "", "1.2.0")
